@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Морской бой</title>
+<meta name="claude:search" content="Игра «Морской бой» (Battleship) против компьютера на поле 10×10. Игрок выбирает расстановку флота, стреляет по клеткам и топит корабли. Оформлена как тетрадный лист в клетку.">
+<link href="https://fonts.googleapis.com/css2?family=Neucha&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--paper:#fcfcf7;--line:#cfe0f2;--ink:#223c96;--red:#c92a2a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#141b29;--line:#243149;--ink:#abc2ff;--red:#ff7b7b;color-scheme:dark}}
+:root[data-theme="dark"]{--paper:#141b29;--line:#243149;--ink:#abc2ff;--red:#ff7b7b;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background-color:var(--paper);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:22px 22px;color:var(--ink);font-family:Neucha,"Comic Sans MS",cursive;text-align:center}
+main{max-width:460px;margin:auto;padding:8px 12px 24px}
+h1{margin:4px 0;font-size:2rem;font-weight:400}
+h2{margin:10px 0 0;font-size:1.15rem;font-weight:400}
+#msg{margin:4px 0;font-size:1.3rem;min-height:2.6em}
+.board{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));container-type:inline-size;width:100%;max-width:420px;margin:6px auto}
+.board.small{max-width:240px}
+.board span{display:grid;place-items:center;font-size:5.5cqi}
+.board button{aspect-ratio:1;min-width:0;padding:0;border:1px solid color-mix(in srgb,var(--ink) 45%,transparent);background:var(--paper);color:var(--ink);font:7cqi/1 sans-serif;touch-action:manipulation}
+.board .ship{border:2px solid var(--ink);background:color-mix(in srgb,var(--ink) 25%,var(--paper))}
+.board .miss::after{content:"•"}
+.board .hit{color:var(--red)}
+.board .hit::after{content:"✕";font-weight:700}
+.board .sunk{background:color-mix(in srgb,var(--red) 30%,var(--paper))}
+.btn{font:1.25rem Neucha,cursive;color:var(--ink);background:var(--paper);border:2px solid var(--ink);border-radius:12px 4px 14px 5px;padding:10px 22px;margin:8px 4px}
+.btn.main{background:var(--ink);color:var(--paper)}
+button:focus-visible{outline:3px solid var(--red)}
+</style>
+</head>
+<body>
+<main>
+<h1>Морской бой</h1>
+<p id="msg" aria-live="polite"></p>
+<section id="foeBox"><h2>Противник, кораблей: <b id="foeCount"></b></h2><div class="board" id="foe"></div></section>
+<section><h2>Твой флот, кораблей: <b id="myCount"></b></h2><div class="board" id="mine"></div></section>
+<div id="setup"><button class="btn" id="mix">Переставить</button><button class="btn main" id="go">В бой!</button></div>
+<button class="btn" id="again">Новая игра</button>
+</main>
+<script>
+const N=10,FLEET=[4,3,3,2,2,2,1,1,1,1],ABC='АБВГДЕЖЗИК';
+const $=id=>document.getElementById(id),rnd=n=>Math.random()*n|0;
+const row=i=>i/N|0,all=[...Array(100).keys()],name=i=>ABC[i%N]+(row(i)+1);
+let me,foe,state,timer;
+
+function around(i){
+  const a=[];
+  for(let y=row(i)-1;y<=row(i)+1;y++)
+    for(let x=i%N-1;x<=i%N+1;x++)
+      if(y>=0&&y<N&&x>=0&&x<N)a.push(y*N+x);
+  return a;
+}
+function newBoard(){
+  for(;;){
+    const b={grid:Array(100).fill(-1),shot:Array(100).fill(0),ships:[]};
+    const ok=FLEET.every((len,id)=>{
+      for(let t=0;t<200;t++){
+        const h=rnd(2),r=rnd(h?N:N-len+1),c=rnd(h?N-len+1:N);
+        const cells=Array.from({length:len},(_,k)=>(r+(h?0:k))*N+c+(h?k:0));
+        if(cells.every(i=>around(i).every(j=>b.grid[j]<0))){
+          cells.forEach(i=>b.grid[i]=id);
+          b.ships.push({cells,hits:0});
+          return true;
+        }
+      }
+      return false;
+    });
+    if(ok)return b;
+  }
+}
+const sunk=s=>s.hits===s.cells.length;
+const left=b=>b.ships.filter(s=>!sunk(s)).length;
+
+function fire(b,i){
+  const s=b.ships[b.grid[i]];
+  if(!s){b.shot[i]=1;return 'miss'}
+  b.shot[i]=2;s.hits++;
+  if(!sunk(s))return 'hit';
+  s.cells.forEach(c=>around(c).forEach(j=>b.shot[j]||(b.shot[j]=1)));
+  return 'sunk';
+}
+// Компьютер видит только то, что видел бы игрок: попадания и промахи
+function aiPick(b){
+  const free=i=>!b.shot[i];
+  const wounded=all.filter(i=>b.shot[i]===2&&!sunk(b.ships[b.grid[i]]));
+  if(wounded.length){
+    let steps=[-1,1,-N,N];
+    if(wounded.length>1)steps=row(wounded[0])===row(wounded[1])?[-1,1]:[-N,N];
+    const t=[];
+    wounded.forEach(i=>steps.forEach(d=>{
+      const j=i+d;
+      if(j>=0&&j<100&&(Math.abs(d)===N||row(j)===row(i))&&free(j))t.push(j);
+    }));
+    return t[rnd(t.length)];
+  }
+  const open=all.filter(free);
+  const big=b.ships.some(s=>!sunk(s)&&s.cells.length>1);
+  const chess=open.filter(i=>(row(i)+i%N)%2);
+  const pool=big&&chess.length?chess:open;
+  return pool[rnd(pool.length)];
+}
+function draw(el,b,own){
+  el.innerHTML='';
+  const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;el.append(e);return e};
+  add('span','');
+  [...ABC].forEach(l=>add('span',l));
+  all.forEach(i=>{
+    if(i%N===0)add('span',row(i)+1);
+    const e=add('button',''),s=b.shot[i];
+    e.setAttribute('aria-label',name(i)+['',', мимо',', попадание'][s]);
+    if(b.grid[i]>=0&&(own||state==='over'))e.classList.add('ship');
+    if(s===1)e.classList.add('miss');
+    if(s===2){e.classList.add('hit');if(sunk(b.ships[b.grid[i]]))e.classList.add('sunk')}
+    if(!own)e.onclick=()=>myShot(i);
+  });
+}
+function render(msg){
+  $('msg').textContent=msg;
+  const setup=state==='setup';
+  $('foeBox').hidden=$('again').hidden=setup;
+  $('setup').hidden=!setup;
+  $('mine').classList.toggle('small',!setup);
+  draw($('mine'),me,true);
+  draw($('foe'),foe,false);
+  $('myCount').textContent=left(me);
+  $('foeCount').textContent=left(foe);
+}
+function reset(){
+  clearTimeout(timer);
+  me=newBoard();foe=newBoard();state='setup';
+  render('Выбери расстановку и начинай');
+}
+function myShot(i){
+  if(state!=='me'||foe.shot[i])return;
+  const r=fire(foe,i);
+  if(!left(foe)){state='over';return render('Победа! Весь флот противника потоплен 🎉')}
+  if(r==='miss'){
+    state='ai';render('Мимо. Стреляет компьютер…');
+    timer=setTimeout(aiShot,800);
+  }else render(r==='sunk'?'Убил! Стреляй ещё':'Ранил! Стреляй ещё');
+}
+function aiShot(){
+  const i=aiPick(me),r=fire(me,i);
+  if(!left(me)){state='over';return render('Поражение. Компьютер победил')}
+  if(r==='miss'){state='me';render(`Компьютер: ${name(i)}, мимо. Твой ход`)}
+  else{
+    render(`Компьютер: ${name(i)}, ${r==='sunk'?'убил':'ранил'}!`);
+    timer=setTimeout(aiShot,1000);
+  }
+}
+$('mix').onclick=()=>{me=newBoard();render('Выбери расстановку и начинай')};
+$('go').onclick=()=>{state='me';render('Твой ход: нажми на клетку противника');scrollTo(0,0)};
+$('again').onclick=()=>{reset();scrollTo(0,0)};
+reset();
+</script>
+</body>
+</html>
